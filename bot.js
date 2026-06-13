@@ -41,10 +41,12 @@ async function startBot() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages }) => {
-    try {
-      const msg = messages[0];
+    const msg = messages[0];
 
+    try {
       if (!msg?.message) return;
+
+      // Abaikan pesan dari bot sendiri
       if (msg.key.fromMe) return;
 
       const text =
@@ -64,11 +66,17 @@ async function startBot() {
       console.log("GROUP:", isGroup);
       console.log("MENTIONS:", mentionedJid);
 
+      // =====================
       // CHAT PRIBADI
+      // =====================
       if (!isGroup) {
         console.log("PRIVATE CHAT");
 
+        await sock.sendPresenceUpdate("composing", msg.key.remoteJid);
+
         const jawaban = await askGemini(text);
+
+        await sock.sendPresenceUpdate("paused", msg.key.remoteJid);
 
         await sock.sendMessage(msg.key.remoteJid, {
           text: jawaban,
@@ -77,13 +85,12 @@ async function startBot() {
         return;
       }
 
-      // GROUP CHAT
+      // =====================
+      // CHAT GRUP
+      // =====================
+
       const botLid = sock.user?.lid || "";
 
-      // contoh:
-      // 12073790615722:2@lid
-      // menjadi:
-      // 12073790615722@lid
       const cleanBotLid = botLid.split(":")[0] + "@lid";
 
       console.log("BOT LID:", cleanBotLid);
@@ -92,12 +99,13 @@ async function startBot() {
 
       console.log("IS MENTIONED:", isMentioned);
 
-      // tidak di mention
+      // Jika tidak di-mention
       if (!isMentioned) {
         console.log("BOT NOT MENTIONED");
         return;
       }
 
+      // Hapus mention dari teks
       const prompt = text.replace(/@\S+/g, "").trim();
 
       console.log("PROMPT:", prompt);
@@ -106,15 +114,14 @@ async function startBot() {
         await sock.sendMessage(msg.key.remoteJid, {
           text: "Silakan tulis pertanyaan setelah mention bot 😊",
         });
+
         return;
       }
 
-      // tampilkan "sedang mengetik..."
       await sock.sendPresenceUpdate("composing", msg.key.remoteJid);
 
       const jawaban = await askGemini(prompt);
 
-      // hentikan status mengetik
       await sock.sendPresenceUpdate("paused", msg.key.remoteJid);
 
       await sock.sendMessage(msg.key.remoteJid, {
@@ -124,6 +131,21 @@ async function startBot() {
       console.log("REPLY SENT");
     } catch (error) {
       console.error("ERROR:", error);
+
+      let pesanError = "Maaf, terjadi kesalahan.";
+
+      // Quota Gemini habis
+      if (error?.status === 429) {
+        pesanError = "⚠️ Kuota AI sedang habis. Silakan coba lagi nanti.";
+      }
+
+      try {
+        await sock.sendMessage(msg.key.remoteJid, {
+          text: pesanError,
+        });
+      } catch (e) {
+        console.error("Gagal kirim pesan error:", e);
+      }
     }
   });
 }
